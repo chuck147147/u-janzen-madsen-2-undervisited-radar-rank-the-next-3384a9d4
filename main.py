@@ -5,6 +5,11 @@ Reads one snapshot ({"snapshot_date": ..., "games": [...]}) from
 /input/<id>.in and writes {"ranked": [...]} (at most 10 eligible game ids,
 likeliest first) to /output/<id>.out.  Stdlib only, no network, deterministic.
 
+The snapshot location is resolved in this order: explicit argv paths, then
+the MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR environment (the grade-local
+process driver remaps the case there), then /input and /output (the server
+sandbox).  With no arguments the entry finds the single *.in file itself.
+
 Approach
 --------
 A game breaks out when its total visits reach 100,000 within 30 days, so we
@@ -193,21 +198,32 @@ def rank(snapshot):
 
 
 def find_paths(argv):
-    """Resolve (input_path, output_path) for the grader and for local runs."""
+    """Resolve (input_path, output_path) for the grader and for local runs.
+
+    The grader runs `python3 main.py` with no arguments.  Where the snapshot
+    lives depends on the driver: the process driver remaps the case into
+    scratch directories named by MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR,
+    while the server sandbox mounts it at /input/<id>.in with the answer
+    expected at /output/<id>.out.  Explicit argv paths (local runs) win over
+    both.
+    """
     if len(argv) >= 3:
         return argv[1], argv[2]
     if len(argv) == 2:
         inp = argv[1]
         stem = os.path.splitext(os.path.basename(inp))[0]
-        return inp, os.path.join("/output", stem + ".out")
-    in_dir = "/input"
-    if os.path.isdir(in_dir):
-        names = sorted(f for f in os.listdir(in_dir) if f.endswith(".in"))
-        if names:
-            stem = os.path.splitext(names[0])[0]
-            return os.path.join(in_dir, names[0]), os.path.join("/output", stem + ".out")
+        out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+        return inp, os.path.join(out_dir, stem + ".out")
+
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    for in_dir in (os.environ.get("MAKEFUN_INPUT_DIR"), "/input"):
+        if in_dir and os.path.isdir(in_dir):
+            names = sorted(f for f in os.listdir(in_dir) if f.endswith(".in"))
+            if names:
+                stem = os.path.splitext(names[0])[0]
+                return os.path.join(in_dir, names[0]), os.path.join(out_dir, stem + ".out")
     # Last resort (local debugging): a snapshot next to the script.
-    return "/input/input.in", "/output/output.out"
+    return "/input/input.in", os.path.join(out_dir, "output.out")
 
 
 def main(argv):
